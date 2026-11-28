@@ -67,6 +67,9 @@ pool:
 databases:
   appdb:
     pool_size: 50
+    # Total server connections for this alias across all users. Idle, dialing and
+    # checked-out connections all count. 0 means no limit.
+    max_db_connections: 200
   reports:
     # Connect to a different database name on the server.
     dbname: appdb

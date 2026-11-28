@@ -28,6 +28,7 @@
 
 - 🔀 **Session and transaction pooling** for Postgres 14 to 17.
 - 📝 **Prepared statements in transaction mode**, with no client changes.
+- 🎯 **Per-user pool sizes plus a per-database connection budget**, so many users cannot overload Postgres.
 - 🔐 **SCRAM-SHA-256 and MD5 authentication**, with a userlist file or an `auth_query`.
 - 🔒 **TLS on both sides**, including `verify-full` to Postgres.
 - 📈 **Prometheus metrics**, an admin HTTP API, a live dashboard and a Grafana dashboard.

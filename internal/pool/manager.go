@@ -16,13 +16,14 @@ type Manager struct {
 	dialer atomic.Pointer[Dialer]
 	cfg    atomic.Pointer[config.Config]
 
-	mu    sync.Mutex
-	pools map[Key]*Pool
+	mu      sync.Mutex
+	pools   map[Key]*Pool
+	budgets map[string]*budget // one per database alias, shared by every user's pool
 }
 
 // NewManager returns a Manager that dials servers with d.
 func NewManager(cfg *config.Config, d *Dialer) *Manager {
-	m := &Manager{pools: map[Key]*Pool{}}
+	m := &Manager{pools: map[Key]*Pool{}, budgets: map[string]*budget{}}
 	m.dialer.Store(d)
 	m.cfg.Store(cfg)
 	return m
@@ -38,9 +39,21 @@ func (m *Manager) Get(key Key, login Login) *Pool {
 	if p, ok := m.pools[key]; ok {
 		return p
 	}
-	p := newPool(key, m.cfg.Load().PoolFor(key.Database), login, m.Dialer)
+	b := m.budgetLocked(key.Database)
+	p := newPool(key, m.cfg.Load().PoolFor(key.Database), login, m.Dialer, b)
+	b.addPool(p)
 	m.pools[key] = p
 	return p
+}
+
+// budgetLocked returns the budget for a database alias, creating it from the current config.
+func (m *Manager) budgetLocked(db string) *budget {
+	b, ok := m.budgets[db]
+	if !ok {
+		b = newBudget(m.cfg.Load().MaxDBConnections(db))
+		m.budgets[db] = b
+	}
+	return b
 }
 
 // Pools returns all pools sorted by user and database.
@@ -65,6 +78,15 @@ func (m *Manager) Reload(cfg *config.Config, d *Dialer) {
 	m.cfg.Store(cfg)
 	if d != nil {
 		m.dialer.Store(d)
+	}
+	m.mu.Lock()
+	budgets := make(map[string]*budget, len(m.budgets))
+	for db, b := range m.budgets {
+		budgets[db] = b
+	}
+	m.mu.Unlock()
+	for db, b := range budgets {
+		b.setLimit(cfg.MaxDBConnections(db))
 	}
 	for _, p := range m.Pools() {
 		p.Resize(cfg.PoolFor(p.Key.Database))

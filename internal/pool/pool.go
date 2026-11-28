@@ -32,6 +32,7 @@ var (
 type Pool struct {
 	Key    Key
 	dialer func() *Dialer
+	budget *budget // shared with every pool of the same database alias; nil means no cap
 
 	mu       sync.Mutex
 	settings config.PoolSettings
@@ -48,8 +49,8 @@ type Pool struct {
 	clients atomic.Int64
 }
 
-func newPool(key Key, settings config.PoolSettings, login Login, dialer func() *Dialer) *Pool {
-	return &Pool{Key: key, settings: settings, login: login, dialer: dialer}
+func newPool(key Key, settings config.PoolSettings, login Login, dialer func() *Dialer, b *budget) *Pool {
+	return &Pool{Key: key, settings: settings, login: login, dialer: dialer, budget: b}
 }
 
 // Settings returns the current pool settings.
@@ -134,7 +135,7 @@ func (p *Pool) acquire(ctx context.Context) (*Conn, error) {
 				}
 				continue
 			}
-			if p.total < p.settings.MaxSize {
+			if p.total < p.settings.MaxSize && p.budget.tryAcquire() {
 				p.total++
 				p.inUse++
 				p.mu.Unlock()
@@ -166,6 +167,7 @@ func (p *Pool) acquire(ctx context.Context) (*Conn, error) {
 					p.inUse--
 					p.dispatchLocked()
 					p.mu.Unlock()
+					p.budget.release(1)
 				} else {
 					p.Release(c)
 				}
@@ -213,6 +215,7 @@ func (p *Pool) dialNew(ctx context.Context) (*Conn, error) {
 		p.inUse--
 		p.dispatchLocked()
 		p.mu.Unlock()
+		p.budget.release(1)
 		metrics.ErrorsTotal.WithLabelValues(metrics.ErrServerConnect).Inc()
 		return nil, err
 	}
@@ -231,11 +234,13 @@ func (p *Pool) Release(c *Conn) {
 	p.mu.Lock()
 	p.inUse--
 	s := p.settings
-	if c.Broken() || p.closed || p.total > s.MaxSize || (s.MaxLifetime > 0 && time.Since(c.createdAt) > s.MaxLifetime) {
+	// An alias over its budget retires connections as they come back, until the total fits again.
+	if c.Broken() || p.closed || p.total > s.MaxSize || p.budget.over() || (s.MaxLifetime > 0 && time.Since(c.createdAt) > s.MaxLifetime) {
 		p.total--
 		p.dispatchLocked()
 		p.mu.Unlock()
 		c.Close()
+		p.budget.release(1)
 		return
 	}
 	c.lastUsed = time.Now()
@@ -252,6 +257,14 @@ func (p *Pool) Destroy(c *Conn) {
 	p.dispatchLocked()
 	p.mu.Unlock()
 	c.Close()
+	p.budget.release(1)
+}
+
+// dispatch retries the waiters after state changed outside the pool, such as a freed budget slot.
+func (p *Pool) dispatch() {
+	p.mu.Lock()
+	p.dispatchLocked()
+	p.mu.Unlock()
 }
 
 // dispatchLocked gives idle connections or dial permits to waiting clients.
@@ -264,7 +277,7 @@ func (p *Pool) dispatchLocked() {
 		if n := len(p.idle); n > 0 {
 			c = p.idle[n-1]
 			p.idle = p.idle[:n-1]
-		} else if p.total < p.settings.MaxSize {
+		} else if p.total < p.settings.MaxSize && p.budget.tryAcquire() {
 			p.total++
 		} else {
 			return
@@ -290,6 +303,7 @@ func (p *Pool) Resize(s config.PoolSettings) {
 	for _, c := range extra {
 		c.Close()
 	}
+	p.budget.release(len(extra))
 }
 
 // Pause stops new acquires and waits until clients release all connections or ctx ends.
@@ -352,9 +366,13 @@ func (p *Pool) maintain(ctx context.Context) {
 	if !p.closed && p.canLogin() {
 		need = s.MinSize - p.total
 	}
-	for i := 0; i < need; i++ {
+	// Warm-up dials spend the alias budget like any other connection. Whatever the
+	// budget cannot cover now is retried on the next maintenance round.
+	dialed := 0
+	for dialed < need && p.budget.tryAcquire() {
 		p.total++
 		p.inUse++
+		dialed++
 	}
 	p.dispatchLocked()
 	p.mu.Unlock()
@@ -362,7 +380,8 @@ func (p *Pool) maintain(ctx context.Context) {
 	for _, c := range expired {
 		c.Close()
 	}
-	for i := 0; i < need; i++ {
+	p.budget.release(len(expired))
+	for i := 0; i < dialed; i++ {
 		go func() {
 			c, err := p.dialNew(ctx)
 			if err != nil {
@@ -384,6 +403,7 @@ func (p *Pool) close() {
 	for _, c := range idle {
 		c.Close()
 	}
+	p.budget.release(len(idle))
 }
 
 // Stats is a snapshot of the pool state.

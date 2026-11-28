@@ -39,19 +39,37 @@ databases:
 	}
 }
 
+func TestMaxDBConnections(t *testing.T) {
+	cfg, err := Parse([]byte(`
+auth: {method: trust}
+databases:
+  app: {max_db_connections: 30}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.MaxDBConnections("app"); got != 30 {
+		t.Fatalf("MaxDBConnections(app) = %d, want 30", got)
+	}
+	if got := cfg.MaxDBConnections("other"); got != 0 {
+		t.Fatalf("MaxDBConnections(other) = %d, want 0 (no limit)", got)
+	}
+}
+
 func TestValidate(t *testing.T) {
 	cases := map[string]string{
-		"pool_mode: statement\nauth: {method: trust}":                 "pool_mode",
-		"server: {sslmode: maybe}\nauth: {method: trust}":             "sslmode",
-		"auth: {method: password}":                                    "auth.method",
-		"auth: {method: md5}":                                         "userlist",
-		"auth: {method: trust}\nclient_tls: {cert_file: a}":           "set together",
-		"auth: {method: trust}\npool: {default_size: 0}":              "default_size",
-		"auth: {method: trust}\ndatabases: {x: {pool_mode: y}}":       "databases.x",
-		"auth: {method: trust}\npool: {query_wait_timeout: soon}":     "time",
-		"auth: {method: trust}\nclient_tls: {required: true}":         "required",
-		"auth: {method: trust}\npool: {default_size: 5, min_size: 6}": "min_size",
-		"auth: {method: trust}\ndatabases: {x: {pool_size: -1}}":      "negative",
+		"pool_mode: statement\nauth: {method: trust}":                     "pool_mode",
+		"server: {sslmode: maybe}\nauth: {method: trust}":                 "sslmode",
+		"auth: {method: password}":                                        "auth.method",
+		"auth: {method: md5}":                                             "userlist",
+		"auth: {method: trust}\nclient_tls: {cert_file: a}":               "set together",
+		"auth: {method: trust}\npool: {default_size: 0}":                  "default_size",
+		"auth: {method: trust}\ndatabases: {x: {pool_mode: y}}":           "databases.x",
+		"auth: {method: trust}\npool: {query_wait_timeout: soon}":         "time",
+		"auth: {method: trust}\nclient_tls: {required: true}":             "required",
+		"auth: {method: trust}\npool: {default_size: 5, min_size: 6}":     "min_size",
+		"auth: {method: trust}\ndatabases: {x: {pool_size: -1}}":          "negative",
+		"auth: {method: trust}\ndatabases: {x: {max_db_connections: -1}}": "negative",
 	}
 	for data, want := range cases {
 		_, err := Parse([]byte(data))

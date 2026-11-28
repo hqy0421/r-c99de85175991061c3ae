@@ -122,7 +122,7 @@ func settings(size int) config.PoolSettings {
 }
 
 func newTestPool(t *testing.T, s *fakeServer, st config.PoolSettings) *Pool {
-	p := newPool(Key{User: "u", Database: "db"}, st, Login{User: "u"}, s.dialer(t))
+	p := newPool(Key{User: "u", Database: "db"}, st, Login{User: "u"}, s.dialer(t), nil)
 	t.Cleanup(p.close)
 	return p
 }
@@ -344,7 +344,7 @@ func TestPoolDialError(t *testing.T) {
 	srv := newFakeServer(t)
 	d := srv.dialer(t)
 	srv.close()
-	p := newPool(Key{User: "u", Database: "db"}, settings(2), Login{User: "u"}, d)
+	p := newPool(Key{User: "u", Database: "db"}, settings(2), Login{User: "u"}, d, nil)
 	defer p.close()
 	if _, err := p.Acquire(context.Background()); err == nil {
 		t.Fatal("expected a dial error")

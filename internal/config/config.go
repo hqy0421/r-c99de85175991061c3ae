@@ -94,10 +94,11 @@ type Pool struct {
 
 // Database overrides pool settings for one database name.
 type Database struct {
-	DBName   string `yaml:"dbname"`
-	PoolSize int    `yaml:"pool_size"`
-	MinSize  int    `yaml:"min_size"`
-	PoolMode string `yaml:"pool_mode"`
+	DBName           string `yaml:"dbname"`
+	PoolSize         int    `yaml:"pool_size"`
+	MinSize          int    `yaml:"min_size"`
+	PoolMode         string `yaml:"pool_mode"`
+	MaxDBConnections int    `yaml:"max_db_connections"`
 }
 
 // User holds per-user limits.
@@ -196,7 +197,7 @@ func (c *Config) Validate() error {
 		if db.PoolMode != "" && !validMode(db.PoolMode) {
 			errs = append(errs, fmt.Errorf("databases.%s.pool_mode %q is not valid", name, db.PoolMode))
 		}
-		if db.PoolSize < 0 || db.MinSize < 0 {
+		if db.PoolSize < 0 || db.MinSize < 0 || db.MaxDBConnections < 0 {
 			errs = append(errs, fmt.Errorf("databases.%s: sizes must not be negative", name))
 		}
 	}
@@ -215,6 +216,15 @@ func (c *Config) Resolve(p string) string {
 
 // Path returns the file the config came from.
 func (c *Config) Path() string { return c.path }
+
+// MaxDBConnections returns the total server connection budget that all pools of
+// one database alias share. 0 means the alias has no total limit.
+func (c *Config) MaxDBConnections(db string) int {
+	if o, ok := c.Databases[db]; ok {
+		return o.MaxDBConnections
+	}
+	return 0
+}
 
 // PoolSettings is the effective pool configuration for one database.
 type PoolSettings struct {
